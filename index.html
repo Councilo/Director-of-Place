@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Bolton Council - Director of Place Service Map</title>
+<style>
+  * { box-sizing: border-box; }
+  body { font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif; margin: 0; padding: 0; background: #f6f8fa; color: #1f2328; }
+  header { background: linear-gradient(180deg,#fff,#f6f8fa); border-bottom: 1px solid #d0d7de; padding: 20px 24px; position: sticky; top: 0; z-index: 5; }
+  h1 { margin: 0 0 4px; font-size: 22px; }
+  .sub { color: #57606a; font-size: 13px; }
+  .toolbar { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 10px; }
+  select, input, button { font: inherit; padding: 7px 9px; border: 1px solid #d0d7de; border-radius: 6px; background: #fff; color: inherit; }
+  .container { padding: 18px; }
+  .summary { display: grid; grid-template-columns: repeat(auto-fit,minmax(180px,1fr)); gap: 12px; margin-bottom: 18px; }
+  .card { background:#fff; border:1px solid #d0d7de; border-radius:10px; padding:14px; box-shadow: 0 1px 0 rgba(31,35,40,0.04); }
+  .metric { font-size: 22px; font-weight: 700; }
+  .label { font-size: 12px; color: #57606a; text-transform: uppercase; letter-spacing: .3px; }
+  table { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid #d0d7de; border-radius: 10px; overflow: hidden; }
+  th, td { padding: 9px 10px; text-align: left; border-bottom: 1px solid #e6e8eb; font-size: 13px; vertical-align: top; }
+  th { background: #f6f8fa; font-weight: 600; position: sticky; top: 0; }
+  tr:hover td { background: #f3f4f6; }
+  .badge { display: inline-block; padding: 2px 7px; border-radius: 999px; font-size: 11px; font-weight: 600; border: 1px solid transparent; }
+  .badge-structure { background:#e8f5ff; color:#0969da; border-color:#b6e3ff; }
+  .badge-budget { background:#e6ffeb; color:#1a7f37; border-color:#abefd0; }
+  .badge-public { background:#fff8e6; color:#9a6700; border-color:#ffdfa6; }
+  .score { display:inline-flex; align-items:center; gap:6px; }
+  .dot { width:10px; height:10px; border-radius:50%; display:inline-block; }
+  .dot-0,.dot-1,.dot-2 { background:#36b37e; } .dot-3,.dot-4 { background:#ffab00; } .dot-5,.dot-6,.dot-7 { background:#ff991f; } .dot-8,.dot-9,.dot-10 { background:#ff5630; }
+  .flag { color:#cf222e; font-weight:600; }
+  .empty { color:#8c959f; font-style: italic; }
+  details { margin-top: 4px; }
+  details summary { cursor: pointer; color:#57606a; font-size:12px; }
+  .toolbar input { min-width: 220px; }
+  #search { flex: 1; min-width: 260px; }
+  .error {{ background:#fff0f0; color:#cf222e; padding:16px; border-radius:10px; border:1px solid #ffcccc; margin:20px; }}
+</style>
+</head>
+<body>
+<header>
+  <h1>Bolton Council — Director of Place Service Map</h1>
+  <div class="sub" id="status">Loading data…</div>
+  <div class="toolbar">
+    <input id="search" type="text" placeholder="Search service, evidence, officer…" />
+    <select id="typeFilter"><option value="">All types</option><option value="structure">Structure</option><option value="budget">Budget</option><option value="public">Public</option></select>
+    <select id="reviewFilter"><option value="">All review</option><option value="approved">Approved</option><option value="needs_review">Needs review</option></select>
+    <select id="foiFilter"><option value="">All FOI</option><option value="yes">FOI needed</option><option value="no">FOI not needed</option></select>
+    <select id="scoreFilter"><option value="">Any score</option>
+<option value='10'>10+</option><option value='9'>9+</option><option value='8'>8+</option><option value='7'>7+</option><option value='6'>6+</option><option value='5'>5+</option><option value='4'>4+</option><option value='3'>3+</option><option value='2'>2+</option><option value='1'>1+</option><option value='0'>0+</option>
+    <button onclick="exportCSV()">Download CSV</button>
+  </div>
+</header>
+<div class="container" id="main">
+  <div class="error">Failed to load dop_service_map.json. Ensure the JSON file is in the same directory as this HTML file.</div>
+</div>
+<script>
+  let DATA = [];
+  function badge(t) {
+    const m = {structure:'badge-structure',budget:'badge-budget',public:'badge-public'};
+    const label = {structure:'Structure',budget:'Budget',public:'Public'};
+    return `<span class="badge ${m[t]||''}">${label[t]||t}</span>`;
+  }
+  function scoreDot(n) {
+    if (n===null || n===undefined || n==='') return '<span class="empty">n/a</span>';
+    const cls = ['dot-0','dot-1','dot-2','dot-3','dot-4','dot-5','dot-6','dot-7','dot-8','dot-9','dot-10'][Math.min(10,Math.max(0,Number(n)))];
+    return `<span class="score"><span class="dot ${cls}"></span>${n}</span>`;
+  }
+  function foiNeeded(r) {
+    if (r.foi_suggested_line) return '<span class="flag">Yes</span>';
+    return 'No';
+  }
+  function render(rows) {
+    const main = document.getElementById('main');
+    if (!rows.length) {
+      main.innerHTML = '<div class="error">No records match the current filters.</div>';
+      return;
+    }
+    const avg = (rows.reduce((a,b)=>a+(Number(b.maintenance_gap_score)||0),0)/Math.max(1,rows.length)).toFixed(1);
+    main.innerHTML = `
+      <div class="summary" id="summary"></div>
+      <div style="overflow:auto; max-height: calc(100vh - 170px);">
+        <table>
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>Type</th>
+              <th>Service</th>
+              <th>Public area</th>
+              <th>Score</th>
+              <th>Financial flag</th>
+              <th>FOI needed</th>
+              <th>FOI suggested line</th>
+              <th>Linked budget</th>
+              <th>Evidence</th>
+            </tr>
+          </thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+    `;
+    document.getElementById('summary').innerHTML = `
+      <div class="card"><div class="label">Records</div><div class="metric">${rows.length}</div></div>
+      <div class="card"><div class="label">Avg maintenance score</div><div class="metric">${avg}</div></div>
+      <div class="card"><div class="label">FOI needed</div><div class="metric">${rows.filter(r=>r.foi_suggested_line).length}</div></div>
+      <div class="card"><div class="label">Financial flags</div><div class="metric">${rows.filter(r=>r.financial_pattern_flag).length}</div></div>
+      <div class="card"><div class="label">Approved</div><div class="metric">${rows.filter(r=>r.review_status==='approved').length}</div></div>
+      <div class="card"><div class="label">Needs review</div><div class="metric">${rows.filter(r=>r.review_status==='needs_review').length}</div></div>
+    `;
+    document.getElementById('rows').innerHTML = rows.map(r => `
+      <tr>
+        <td>${r.record_id}</td>
+        <td>${badge(r.source_type)}</td>
+        <td><strong>${r.service}</strong>${r.responsibility_area?'<br><small style=color:#57606a>'+r.responsibility_area+'</small>':''}</td>
+        <td>${r.public_service_area || '<span class=empty>—</span>'}</td>
+        <td>${scoreDot(r.maintenance_gap_score)}</td>
+        <td>${r.financial_pattern_flag ? '<span class=flag>Flagged</span>' : '<span class=empty>—</span>'}</td>
+        <td>${foiNeeded(r)}</td>
+        <td>${r.foi_suggested_line || '<span class=empty>—</span>'}</td>
+        <td>${r.foi_linked_budget_line || '<span class=empty>—</span>'}</td>
+        <td><details><summary>Evidence</summary>${r.evidence_text || '<span class=empty>none</span>'}</details></td>
+      </tr>
+    `).join('');
+  }
+  function filter() {
+    const q = document.getElementById('search').value.toLowerCase();
+    const t = document.getElementById('typeFilter').value;
+    const rv = document.getElementById('reviewFilter').value;
+    const foi = document.getElementById('foiFilter').value;
+    const sc = document.getElementById('scoreFilter').value;
+    const rows = DATA.filter(r => {
+      const text = [r.service, r.responsibility_area, r.public_service_area, r.evidence_text, r.foi_suggested_line, r.financial_pattern_flag].filter(Boolean).join(' ').toLowerCase();
+      if (q && !text.includes(q)) return false;
+      if (t && r.source_type !== t) return false;
+      if (rv && r.review_status !== rv) return false;
+      if (foi === 'yes' && !r.foi_suggested_line) return false;
+      if (foi === 'no' && r.foi_suggested_line) return false;
+      if (sc !== '' && Number(r.maintenance_gap_score) < Number(sc)) return false;
+      return true;
+    });
+    render(rows);
+  }
+  document.getElementById('search').addEventListener('input', filter);
+  document.getElementById('typeFilter').addEventListener('change', filter);
+  document.getElementById('reviewFilter').addEventListener('change', filter);
+  document.getElementById('foiFilter').addEventListener('change', filter);
+  document.getElementById('scoreFilter').addEventListener('change', filter);
+  function exportCSV() {
+    const headers = ['record_id','source_type','service','public_service_area','maintenance_gap_score','financial_pattern_flag','foi_request_needed','foi_suggested_line','foi_linked_budget_line','evidence_text'];
+    const csv = [headers.join(',')];
+    DATA.forEach(r => {
+      const row = headers.map(h => `"${String((r[h]||'').toString()).replace(/"/g,'""')}"`);
+      csv.push(row.join(','));
+    });
+    const blob = new Blob([csv.join('
+')], {type:'text/csv'});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a'); a.href = url; a.download = 'dop_service_map.csv'; a.click();
+    URL.revokeObjectURL(url);
+  }
+  async function loadData() {
+    try {
+      const base = location.pathname.includes('/index.html') ? './' : './';
+      const r = await fetch(base + 'api/service-map');
+      if (!r.ok) throw new Error('API error');
+      const json = await r.json();
+      DATA = json.records || json;
+      document.getElementById('status').textContent = `Loaded ${DATA.length} records — ${new Date().toLocaleString()}`;
+      filter();
+    } catch (err) {
+      // Fallback to static JSON if API not available (e.g., GitHub Pages without backend)
+      fetch('dop_service_map.json')
+        .then(r => r.json())
+        .then(json => {
+          DATA = json.records || json;
+          document.getElementById('status').textContent = `Loaded ${DATA.length} records (static) — ${new Date().toLocaleString()}`;
+          filter();
+        })
+        .catch(err2 => {
+          document.getElementById('main').innerHTML = `<div class="error">Error loading data: ${err2.message}<br><br>Run server.py or ensure dop_service_map.json is present.</div>`;
+        });
+    }
+  }
+  loadData();
+</script>
+</body>
+</html>
